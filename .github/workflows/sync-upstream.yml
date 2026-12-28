@@ -159,6 +159,7 @@ jobs:
             echo "Starting Docker build for $tag"
 
             gh workflow run docker-arm64.yml \
+              --repo campinavrienden/pretix \
               --ref master \
               -f release_tag="$tag"
 
