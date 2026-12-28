@@ -47,7 +47,7 @@ from urllib.parse import quote, urlencode
 from django import forms
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.core.files import File
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q, Subquery, Sum
@@ -1600,6 +1600,8 @@ class OrderChangeMixin:
                 for v in i.available_variations:
                     try:
                         val = int(self.request.POST.get(f'cp_{form["pos"].pk}_variation_{i.pk}_{v.pk}') or '0')
+                        if val < 0:
+                            raise ValueError('negative not allowed')
                     except ValueError:
                         raise ValidationError(_('Please enter numbers only.'))
                     price = self.request.POST.get(f'cp_{form["pos"].pk}_variation_{i.pk}_{v.pk}_price') or '0'
@@ -1608,6 +1610,8 @@ class OrderChangeMixin:
             else:
                 try:
                     val = int(self.request.POST.get(f'cp_{form["pos"].pk}_item_{i.pk}') or '0')
+                    if val < 0:
+                        raise ValueError('negative not allowed')
                 except ValueError:
                     raise ValidationError(_('Please enter numbers only.'))
                 price = self.request.POST.get(f'cp_{form["pos"].pk}_item_{i.pk}_price') or '0'
@@ -1666,7 +1670,10 @@ class OrderChangeMixin:
 
             if "confirm" in request.POST:
                 try:
-                    ocm.commit(check_quotas=True)
+                    if self.get_price_requirement() == 'eq':
+                        ocm.commit(check_quotas=True, assert_new_total=self.order.total + ocm.guess_totaldiff())
+                    else:
+                        ocm.commit(check_quotas=True)
                 except OrderError as e:
                     messages.error(self.request, str(e))
                 else:
@@ -1687,10 +1694,7 @@ class OrderChangeMixin:
                         messages.success(self.request, _('The order has been changed. You can now proceed by paying the open amount of {amount}.').format(
                             amount=money_filter(self.order.pending_sum, self.request.event.currency)
                         ))
-                        return redirect(eventreverse(self.request.event, 'presale:event.order.pay.change', kwargs={
-                            'order': self.order.code,
-                            'secret': self.order.secret
-                        }))
+                        return redirect(self.get_payment_url())
                     else:
                         messages.success(self.request, _('The order has been changed.'))
 
@@ -1779,6 +1783,12 @@ class OrderChange(OrderChangeMixin, EventViewMixin, OrderDetailMixin, TemplateVi
     def get_hide_prices(self):
         return False
 
+    def get_payment_url(self):
+        return eventreverse(self.request.event, 'presale:event.order.pay.change', kwargs={
+            'order': self.order.code,
+            'secret': self.order.secret
+        })
+
 
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderPositionChange(OrderChangeMixin, EventViewMixin, OrderPositionDetailMixin, TemplateView):
@@ -1814,3 +1824,6 @@ class OrderPositionChange(OrderChangeMixin, EventViewMixin, OrderPositionDetailM
 
     def get_hide_prices(self):
         return self.request.event.settings.hide_prices_from_attendees
+
+    def get_payment_url(self):
+        raise SuspiciousOperation("Should never happen")

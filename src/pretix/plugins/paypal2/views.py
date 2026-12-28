@@ -61,7 +61,7 @@ from pretix.base.payment import PaymentException
 from pretix.base.services.cart import add_payment_to_cart, get_fees
 from pretix.base.settings import GlobalSettingsObject
 from pretix.control.permissions import event_permission_required
-from pretix.helpers import OF_SELF
+from pretix.helpers import LOCK_SELF_NO_KEY
 from pretix.helpers.http import redirect_to_url
 from pretix.multidomain.urlreverse import eventreverse
 from pretix.plugins.paypal2.client.customer.partners_merchantintegrations_get_request import (
@@ -71,7 +71,7 @@ from pretix.plugins.paypal2.models import ReferencedPayPalObject
 from pretix.plugins.paypal2.payment import (
     PaypalMethod, PaypalMethod as Paypal, PaypalWallet,
 )
-from pretix.presale.views import get_cart
+from pretix.presale.views import get_cart_positions
 from pretix.presale.views.cart import cart_session
 
 logger = logging.getLogger('pretix.plugins.paypal2')
@@ -130,7 +130,7 @@ class XHRView(View):
 
             cart_total = order.pending_sum + fee
         else:
-            cart = get_cart(request)
+            cart = get_cart_positions(request)
             cart_payments = cart_session(request).get('payments', [])
             multi_use_cart_payments = [p for p in cart_payments if p.get('multi_use_supported')]
             simulated_payments = multi_use_cart_payments + [{
@@ -212,7 +212,7 @@ def isu_return(request, *args, **kwargs):
     event = get_object_or_404(Event, pk=request.session['payment_paypal_isu_event'])
 
     # Cached access tokens are not updated by PayPal to include new Merchants that granted access rights since
-    # the access token was generated. Therefor we increment the cycle count and by that invalidate the cached
+    # the access token was generated. Therefore we increment the cycle count and by that invalidate the cached
     # token and pull a new one.
     try:
         cache.incr('pretix_paypal_token_hash_cycle')
@@ -460,7 +460,7 @@ def webhook(request, *args, **kwargs):
 
             with transaction.atomic():
                 # Lock payment in case a refund is currently still running
-                payment = OrderPayment.objects.select_for_update(of=OF_SELF).get(pk=payment.pk)
+                payment = OrderPayment.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=payment.pk)
                 known_refunds = {r.info_data.get('id'): r for r in payment.refunds.all()}
                 if refund['id'] not in known_refunds:
                     payment.create_external_refund(

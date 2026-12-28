@@ -35,7 +35,7 @@ from .logentrytype_registry import (  # noqa
 )
 
 
-class EventLogEntryType(LogEntryType):
+class ContentObjectLogEntryType(LogEntryType):
     """
     Base class for any `LogEntry` type whose `content_object` is either an `Event` itself or belongs to a specific `Event`.
     """
@@ -56,8 +56,7 @@ class EventLogEntryType(LogEntryType):
 
             return {
                 'href': reverse(self.object_link_viewname, kwargs={
-                    'event': logentry.event.slug,
-                    'organizer': logentry.event.organizer.slug,
+                    **self.logentry_link_args(logentry),
                     **self.object_link_args(content),
                 }),
                 'val': self.object_link_display_name(logentry.content_object),
@@ -72,6 +71,29 @@ class EventLogEntryType(LogEntryType):
     def object_link_display_name(self, content_object):
         """Return the display name to refer to content_object in the user interface."""
         return str(content_object)
+
+
+class EventLogEntryType(ContentObjectLogEntryType):
+    """
+    Base class for any `LogEntry` type whose `content_object` is either an `Event` itself or belongs to a specific `Event`.
+    """
+
+    def logentry_link_args(self, logentry):
+        return {
+            'event': logentry.event.slug,
+            'organizer': logentry.event.organizer.slug,
+        }
+
+
+class OrganizerLogEntryType(ContentObjectLogEntryType):
+    """
+    Base class for any `LogEntry` type whose `content_object` is either an `Organizer` itself or belongs to a specific `Organizer`.
+    """
+
+    def logentry_link_args(self, logentry):
+        return {
+            'organizer': logentry.organizer.slug,
+        }
 
 
 class OrderLogEntryType(EventLogEntryType):
@@ -134,7 +156,7 @@ class ItemCategoryLogEntryType(EventLogEntryType):
 
 
 class QuestionLogEntryType(EventLogEntryType):
-    object_link_wrapper = _('Question {val}')
+    object_link_wrapper = _('Data field {val}')
     object_link_viewname = 'control:event.items.questions.show'
     object_link_argname = 'question'
     content_type = Question

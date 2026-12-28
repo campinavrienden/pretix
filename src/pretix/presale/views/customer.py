@@ -54,7 +54,7 @@ from pretix.base.models import Customer, InvoiceAddress, Order, OrderPosition
 from pretix.base.services.mail import mail
 from pretix.base.settings import PERSON_NAME_SCHEMES
 from pretix.base.signals import customer_created, customer_signed_in
-from pretix.helpers import OF_SELF
+from pretix.helpers import LOCK_SELF_NO_KEY
 from pretix.helpers.compat import CompatDeleteView
 from pretix.helpers.http import redirect_to_url
 from pretix.multidomain.models import KnownDomain
@@ -280,7 +280,7 @@ class SetPasswordView(FormView):
     def form_valid(self, form):
         with transaction.atomic():
             # Re-check token in transaction to prevent race condition
-            self.customer = Customer.objects.select_for_update(of=OF_SELF).get(pk=self.customer.pk)
+            self.customer = Customer.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=self.customer.pk)
             if not TokenGenerator().check_token(self.customer, self.request.GET.get('token', '')):
                 return HttpResponseRedirect(self.get_success_url())
 
@@ -688,13 +688,22 @@ class SSOLoginView(RedirectBackMixin, View):
         next_url = request.GET.get('next') or ''
         popup_origin = request.GET.get('popup_origin', '')
         if popup_origin:
-            popup_origin_parsed = urlparse(popup_origin)
-            untrusted = (
-                popup_origin_parsed.hostname != urlparse(settings.SITE_URL).hostname and
-                not KnownDomain.objects.filter(domainname=popup_origin_parsed.hostname, organizer=self.request.organizer.pk).exists()
-            )
-            if untrusted:
-                # Do not accept faked origins
+            popup_origin_parsed = urlsplit(popup_origin)
+            site_url_parsed = urlsplit(settings.SITE_URL)
+
+            # Python's urlparse does not apply the same parsing as browsers. Therefore, for security reasons,
+            # we must not re-use any components of the user-supplied origin for building our trusted origin.
+            # We only use it to check against our whitelist, then build the origin from scratch from the whitelist.
+            if popup_origin_parsed.hostname == site_url_parsed.hostname:
+                popup_origin = site_url_parsed.scheme + '://' + site_url_parsed.hostname
+                if site_url_parsed.port:
+                    popup_origin += ':' + site_url_parsed.port
+            elif kd := KnownDomain.objects.filter(domainname=popup_origin_parsed.hostname, organizer=self.request.organizer).first():
+                popup_origin = site_url_parsed.scheme + '://' + kd.domainname
+                if site_url_parsed.port:
+                    popup_origin += ':' + site_url_parsed.port
+            else:
+                # Untrusted, Do not accept faked origins!
                 popup_origin = None
 
         nonce = get_random_string(32)

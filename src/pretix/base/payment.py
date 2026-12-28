@@ -67,12 +67,12 @@ from pretix.base.signals import register_payment_providers
 from pretix.base.templatetags.money import money_filter
 from pretix.base.templatetags.rich_text import rich_text
 from pretix.base.timemachine import time_machine_now
-from pretix.helpers import OF_SELF
+from pretix.helpers import LOCK_SELF_NO_KEY
 from pretix.helpers.countries import CachedCountries
 from pretix.helpers.format import format_map
 from pretix.helpers.money import DecimalTextInput
 from pretix.multidomain.urlreverse import eventreverse_absolute
-from pretix.presale.views import get_cart
+from pretix.presale.views import get_cart_positions
 from pretix.presale.views.cart import cart_session, get_or_create_cart_id
 
 logger = logging.getLogger(__name__)
@@ -1169,7 +1169,7 @@ class FreeOrderProvider(BasePaymentProvider):
     def is_allowed(self, request: HttpRequest, total: Decimal=None) -> bool:
         from .services.cart import get_fees
 
-        cart = get_cart(request)
+        cart = get_cart_positions(request)
 
         try:
             fees = get_fees(event=request.event, request=request,
@@ -1429,7 +1429,7 @@ class GiftCardPayment(BasePaymentProvider):
     def payment_form(self, request: HttpRequest) -> Form:
         # Unfortunately, in payment_form we do not know if we're in checkout
         # or in an existing order. But we need to do the validation logic in the
-        # form to get the error messages in the right places for accessbility :-(
+        # form to get the error messages in the right places for accessibility :-(
         if 'checkout' in request.resolver_match.url_name:
             cs = cart_session(request)
             used_cards = [
@@ -1437,7 +1437,7 @@ class GiftCardPayment(BasePaymentProvider):
                 for p in cs.get('payments', [])
                 if p.get('info_data', {}).get('gift_card')
             ]
-            positions = get_cart(request)
+            positions = get_cart_positions(request)
             testmode = self.event.testmode
         else:
             used_cards = []
@@ -1649,7 +1649,7 @@ class GiftCardPayment(BasePaymentProvider):
         try:
             with transaction.atomic():
                 try:
-                    gc = GiftCard.objects.select_for_update(of=OF_SELF).get(pk=gcpk)
+                    gc = GiftCard.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=gcpk)
                 except GiftCard.DoesNotExist:
                     raise PaymentException(_("This gift card does not support this currency."))
                 if gc.currency != self.event.currency:  # noqa - just a safeguard

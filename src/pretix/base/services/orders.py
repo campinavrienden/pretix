@@ -108,7 +108,7 @@ from pretix.base.signals import (
 )
 from pretix.base.timemachine import time_machine_now, time_machine_now_assigned
 from pretix.celery_app import app
-from pretix.helpers import OF_SELF
+from pretix.helpers import LOCK_SELF_NO_KEY
 from pretix.helpers.models import modelcopy
 from pretix.helpers.periodic import minimum_interval
 from pretix.presale.productlist import prepare_item_list_for_shop
@@ -204,6 +204,7 @@ error_messages = {
     ),
     'addon_no_multi': gettext_lazy('You can select every add-on from the category %(cat)s for the product %(base)s at most once.'),
     'addon_already_checked_in': gettext_lazy('You cannot remove the position %(addon)s since it has already been checked in.'),
+    'assert_total_condition': gettext_lazy('This change causes an unexpected change in total price which is not allowed.'),
     'currency_XXX': gettext_lazy('Paid products not supported without a valid currency.'),
 }
 
@@ -247,7 +248,7 @@ def reactivate_order(order: Order, force: bool=False, user: User=None, auth=None
                     Voucher.objects.filter(pk=position.voucher.pk).update(redeemed=Greatest(0, F('redeemed') + 1))
 
                 for gc in position.issued_gift_cards.all():
-                    gc = GiftCard.objects.select_for_update(of=OF_SELF).get(pk=gc.pk)
+                    gc = GiftCard.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=gc.pk)
                     gc.transactions.create(value=position.price, order=order, acceptor=order.event.organizer)
                     gc.log_action(
                         action='pretix.giftcards.transaction.manual',
@@ -525,7 +526,7 @@ def _cancel_order(order, user=None, send_mail: bool=True, api_token=None, device
     # If new actions are added to this function, make sure to add the reverse operation to reactivate_order()
     with transaction.atomic():
         if isinstance(order, int):
-            order = Order.objects.select_for_update(of=OF_SELF).get(pk=order)
+            order = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=order)
         if isinstance(user, int):
             user = User.objects.get(pk=user)
         if isinstance(api_token, int):
@@ -551,7 +552,7 @@ def _cancel_order(order, user=None, send_mail: bool=True, api_token=None, device
 
         for position in order.positions.all():
             for gc in position.issued_gift_cards.all():
-                gc = GiftCard.objects.select_for_update(of=OF_SELF).get(pk=gc.pk)
+                gc = GiftCard.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=gc.pk)
                 if gc.value < position.price:
                     raise OrderError(
                         _('This order can not be canceled since the gift card {card} purchased in '
@@ -963,7 +964,8 @@ def _check_positions(event: Event, now_dt: datetime, time_machine_now_dt: dateti
 
 
 def _apply_rounding_and_fees(positions: List[CartPosition], payment_requests: List[dict], address: InvoiceAddress,
-                             meta_info: dict, event: Event, sales_channel: SalesChannel, require_approval=False):
+                             meta_info: dict, event: Event, sales_channel: SalesChannel, tax_rounding_mode,
+                             require_approval=False):
     fees = []
     # Pre-rounding, pre-fee total is used for fee calculation
     total = sum([c.gross_price_before_rounding for c in positions])
@@ -984,7 +986,7 @@ def _apply_rounding_and_fees(positions: List[CartPosition], payment_requests: Li
             fee.tax_rule = None  # TODO: deprecate
 
     # Apply rounding to get final total in case no payment fees will be added
-    apply_rounding(event.settings.tax_rounding, address, event.currency, [*positions, *fees])
+    apply_rounding(tax_rounding_mode, address, event.currency, [*positions, *fees])
     total = sum([c.price for c in positions]) + sum([f.value for f in fees])
 
     payments_assigned = Decimal("0.00")
@@ -1042,6 +1044,7 @@ def _create_order(event: Event, *, email: str, positions: List[CartPosition], no
                   customer=None, valid_if_pending=False, api_meta: dict=None, tax_rounding_mode=None,
                   cart_id: str=None):
     payments = []
+    tax_rounding_mode = tax_rounding_mode or event.settings.tax_rounding
 
     try:
         validate_memberships_in_order(customer, positions, event, lock=True, testmode=event.testmode)
@@ -1059,7 +1062,8 @@ def _create_order(event: Event, *, email: str, positions: List[CartPosition], no
             meta_info,
             event,
             sales_channel=sales_channel,
-            require_approval=require_approval
+            require_approval=require_approval,
+            tax_rounding_mode=tax_rounding_mode,
         )
     except TaxRule.SaleNotAllowed:
         raise OrderError(error_messages['country_blocked'])
@@ -1081,7 +1085,7 @@ def _create_order(event: Event, *, email: str, positions: List[CartPosition], no
         sales_channel=sales_channel,
         customer=customer,
         valid_if_pending=valid_if_pending,
-        tax_rounding_mode=tax_rounding_mode or event.settings.tax_rounding,
+        tax_rounding_mode=tax_rounding_mode,
     )
     if customer:
         order.email_known_to_work = customer.is_verified
@@ -1490,7 +1494,7 @@ def send_expiry_warnings(sender, **kwargs):
 
         if days and (o.expires - today).days <= days:
             with transaction.atomic():
-                o = Order.objects.select_related('event').select_for_update(of=OF_SELF).get(pk=o.pk)
+                o = Order.objects.select_related('event').select_for_update(**LOCK_SELF_NO_KEY).get(pk=o.pk)
                 if o.status != Order.STATUS_PENDING or o.expiry_reminder_sent:
                     # Race condition
                     continue
@@ -1575,7 +1579,7 @@ def send_download_reminders(sender, **kwargs):
                 continue
 
             with transaction.atomic():
-                o = Order.objects.select_for_update(of=OF_SELF).get(pk=o.pk)
+                o = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=o.pk)
                 if o.download_reminder_sent:
                     # Race condition
                     continue
@@ -1691,8 +1695,9 @@ class OrderChangeManager:
     class AddPositionResult:
         _positions: Optional[List[OrderPosition]]
 
-        def __init__(self):
+        def __init__(self, item):
             self._positions = None
+            self.item = item
 
         @property
         def position(self) -> OrderPosition:
@@ -1926,7 +1931,8 @@ class OrderChangeManager:
         if self.order.event.settings.invoice_include_free or position.price != Decimal('0.00'):
             self._invoice_dirty = True
 
-    def add_position(self, item: Item, variation: ItemVariation, price: Decimal, addon_to: OrderPosition = None,
+    def add_position(self, item: Item, variation: ItemVariation, price: Decimal,
+                     addon_to: OrderPosition | AddPositionResult = None,
                      subevent: SubEvent = None, seat: Seat = None, membership: Membership = None,
                      valid_from: datetime = None, valid_until: datetime = None, count: int = 1) -> 'OrderChangeManager.AddPositionResult':
         if count < 1:
@@ -1992,7 +1998,7 @@ class OrderChangeManager:
         if seat:
             self._seatdiff.update([seat])
 
-        result = self.AddPositionResult()
+        result = self.AddPositionResult(item=item)
         self._operations.append(self.AddOperation(item, variation, price, addon_to, subevent, seat, membership,
                                                   valid_from, valid_until, is_bundled, result, count))
         return result
@@ -2147,6 +2153,7 @@ class OrderChangeManager:
             if item.require_bundling:
                 raise OrderError(error_messages['unavailable'])
 
+            assert a.get('count', 1) >= 0
             input_addons[op.id][a['item'], a['variation']] = a.get('count', 1)
             selected_addons[op.id, item.category_id][a['item'], a['variation']] = a.get('count', 1)
 
@@ -2573,7 +2580,7 @@ class OrderChangeManager:
             elif isinstance(op, self.CancelOperation):
                 position = position_cache.setdefault(op.position.pk, op.position)
                 for gc in position.issued_gift_cards.all():
-                    gc = GiftCard.objects.select_for_update(of=OF_SELF).get(pk=gc.pk)
+                    gc = GiftCard.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=gc.pk)
                     if gc.value < position.price:
                         raise OrderError(_(
                             'A position can not be canceled since the gift card {card} purchased in this order has '
@@ -2600,7 +2607,7 @@ class OrderChangeManager:
                 for opa in position.addons.all():
                     opa = position_cache.setdefault(opa.pk, opa)
                     for gc in opa.issued_gift_cards.all():
-                        gc = GiftCard.objects.select_for_update(of=OF_SELF).get(pk=gc.pk)
+                        gc = GiftCard.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=gc.pk)
                         if gc.value < opa.position.price:
                             raise OrderError(_(
                                 'A position can not be canceled since the gift card {card} purchased in this order has '
@@ -2662,8 +2669,14 @@ class OrderChangeManager:
                 new_pos = []
                 new_logs = []
                 for i in range(op.count):
+                    addon_to = op.addon_to
+                    if isinstance(op.addon_to, self.AddPositionResult):
+                        if op.addon_to._positions is None:
+                            raise RuntimeError('Parent positions must be added before child positions.')
+                        addon_to = op.addon_to.position
+
                     pos = OrderPosition.objects.create(
-                        item=op.item, variation=op.variation, addon_to=op.addon_to,
+                        item=op.item, variation=op.variation, addon_to=addon_to,
                         price=op.price.gross, order=self.order, tax_rate=op.price.rate, tax_code=op.price.code,
                         tax_value=op.price.tax, tax_rule=op.item.tax_rule,
                         positionid=nextposid, subevent=op.subevent, seat=op.seat,
@@ -2676,7 +2689,7 @@ class OrderChangeManager:
                         'position': pos.pk,
                         'item': op.item.pk,
                         'variation': op.variation.pk if op.variation else None,
-                        'addon_to': op.addon_to.pk if op.addon_to else None,
+                        'addon_to': addon_to.pk if addon_to else None,
                         'price': op.price.gross,
                         'positionid': pos.positionid,
                         'membership': pos.used_membership_id,
@@ -3157,7 +3170,7 @@ class OrderChangeManager:
         """
         return self._totaldiff_guesstimate
 
-    def commit(self, check_quotas=True):
+    def commit(self, check_quotas=True, assert_new_total=None):
         if self._committed:
             # an order change can only be committed once
             raise OrderError(error_messages['internal'])
@@ -3175,7 +3188,7 @@ class OrderChangeManager:
         self._check_order_size()
 
         with transaction.atomic():
-            locked_instance = Order.objects.select_for_update(of=OF_SELF).get(pk=self.order.pk)
+            locked_instance = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=self.order.pk)
             if locked_instance.last_modified != self.order.last_modified:
                 raise OrderError(error_messages['race_condition'])
 
@@ -3192,6 +3205,10 @@ class OrderChangeManager:
             except TaxRule.SaleNotAllowed:
                 raise OrderError(self.error_messages['tax_rule_country_blocked'])
             new_total = self._recalculate_rounding_total_and_payment_fee()
+
+            if assert_new_total is not None and assert_new_total != new_total:
+                raise OrderError(error_messages['assert_total_condition'])
+
             totaldiff = new_total - original_total
             self._check_paid_price_change(totaldiff)
             self._check_paid_to_free(totaldiff)
@@ -3479,9 +3496,9 @@ def change_payment_provider(order: Order, payment_provider, amount=None, new_pay
 
     open_payment = None
     if new_payment:
-        lp = order.payments.select_for_update(of=OF_SELF).exclude(pk=new_payment.pk).last()
+        lp = order.payments.select_for_update(**LOCK_SELF_NO_KEY).exclude(pk=new_payment.pk).last()
     else:
-        lp = order.payments.select_for_update(of=OF_SELF).last()
+        lp = order.payments.select_for_update(**LOCK_SELF_NO_KEY).last()
 
     if lp and lp.state in (OrderPayment.PAYMENT_STATE_PENDING, OrderPayment.PAYMENT_STATE_CREATED):
         open_payment = lp
@@ -3528,7 +3545,7 @@ def change_payment_provider(order: Order, payment_provider, amount=None, new_pay
     new_invoice = None
     if recreate_invoices:
         # Lock to prevent duplicate invoice creation
-        order = Order.objects.select_for_update(of=OF_SELF).get(pk=order.pk)
+        order = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=order.pk)
 
         i = order.invoices.filter(is_cancellation=False).last()
         has_active_invoice = i and not i.canceled

@@ -84,7 +84,7 @@ from pretix.base.models import (
 )
 from pretix.base.models.orders import (
     CancellationRequest, OrderFee, OrderPayment, OrderPosition, OrderRefund,
-    PrintLog,
+    PrintLog, QuestionnaireRenderer,
 )
 from pretix.base.models.tax import ask_for_vat_id
 from pretix.base.payment import PaymentException
@@ -134,7 +134,7 @@ from pretix.control.permissions import (
 )
 from pretix.control.signals import order_search_forms
 from pretix.control.views import PaginationMixin
-from pretix.helpers import OF_SELF
+from pretix.helpers import LOCK_SELF_NO_KEY
 from pretix.helpers.celery import get_task_result
 from pretix.helpers.compat import CompatDeleteView
 from pretix.helpers.format import SafeFormatter, format_map
@@ -143,6 +143,7 @@ from pretix.helpers.iter import chunked_iterable
 from pretix.helpers.json import CustomJSONEncoder
 from pretix.helpers.safedownload import check_token
 from pretix.presale.signals import question_form_fields
+from pretix.presale.views import prefetch_relevant_questionnaires
 
 logger = logging.getLogger(__name__)
 
@@ -594,13 +595,14 @@ class OrderDetail(OrderView):
     def get_items(self):
         queryset = self.object.all_positions
 
-        cartpos = queryset.order_by(
+        orderpos = queryset.order_by(
             'item', 'variation'
         ).select_related(
             'item', 'variation', 'addon_to', 'tax_rule', 'used_membership', 'used_membership__membership_type',
             'discount',
         ).prefetch_related(
-            'item__questions', 'issued_gift_cards', 'owned_gift_cards', 'linked_media',
+            prefetch_relevant_questionnaires(None, None, questionnaire_lookup='item__questionnaires'),
+            'issued_gift_cards', 'owned_gift_cards', 'linked_media',
             Prefetch('answers', queryset=QuestionAnswer.objects.prefetch_related('options').select_related('question')),
             Prefetch('all_checkins', queryset=Checkin.all.select_related('list', 'gate').order_by('datetime')),
             Prefetch('print_logs', queryset=PrintLog.objects.select_related('device').order_by('datetime')),
@@ -608,7 +610,7 @@ class OrderDetail(OrderView):
         ).order_by('positionid')
 
         positions = []
-        for p in cartpos:
+        for p in orderpos:
             responses = question_form_fields.send(sender=self.request.event, position=p)
             p.additional_fields = []
             data = p.meta_info_data
@@ -620,13 +622,9 @@ class OrderDetail(OrderView):
                             'question': value.label
                         })
 
-            p.has_questions = (
-                p.additional_fields or
-                (p.item.ask_attendee_data and self.request.event.settings.attendee_names_asked) or
-                (p.item.ask_attendee_data and self.request.event.settings.attendee_emails_asked) or
-                p.item.questions.all()
-            )
-            p.cache_answers()
+            p.has_questions = p.additional_fields or p.item.questionnaires.all() or p.answers.all()
+            qrows = list(copy.copy(qc) for qq in p.item.relevant_questionnaires for qc in qq.rows.all())
+            p.rendered_questions = QuestionnaireRenderer(qrows=qrows, system_answers=p.system_answers, answerlist=p.answers.all())
             p.order = self.order
 
             positions.append(p)
@@ -635,7 +633,7 @@ class OrderDetail(OrderView):
 
         return {
             'positions': positions,
-            'raw': cartpos,
+            'raw': orderpos,
             'total': self.object.total,
             'fees': self.object.all_fees.all(),
             'net_total': self.object.net_total,
@@ -1161,7 +1159,7 @@ class OrderRefundView(OrderView):
 
     @transaction.atomic()
     def perform_refund(self, comment, full_refund, payments):
-        order = Order.objects.select_for_update(of=OF_SELF).get(pk=self.order.pk)
+        order = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=self.order.pk)
 
         if self.request.POST.get("last_known_refund_id", "0") != str(self.order.refunds.aggregate(m=Max("id"))["m"] or 0):
             messages.error(self.request, _('The refund was prevented due to a refund already being processed at the '
@@ -1477,7 +1475,7 @@ class OrderTransition(OrderView):
     @transaction.atomic()
     def post(self, request, *args, **kwargs):
         to = self.request.POST.get('status', '')
-        self.order = Order.objects.select_for_update(of=OF_SELF).get(pk=self.order.pk)
+        self.order = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=self.order.pk)
 
         if self.order.status in (Order.STATUS_PENDING, Order.STATUS_EXPIRED) and to == 'p' and self.mark_paid_form.is_valid():
             ps = self.mark_paid_form.cleaned_data['amount']
@@ -1618,7 +1616,7 @@ class OrderInvoiceCreate(OrderView):
 
     def post(self, *args, **kwargs):
         with transaction.atomic():
-            order = Order.objects.select_for_update(of=OF_SELF).get(pk=self.order.pk)
+            order = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=self.order.pk)
             has_inv = order.invoices.exists() and not (
                 order.status in (Order.STATUS_PAID, Order.STATUS_PENDING)
                 and order.invoices.filter(is_cancellation=True).count() >= order.invoices.filter(is_cancellation=False).count()
@@ -1727,7 +1725,7 @@ class OrderInvoiceRetransmit(OrderView):
     def post(self, *args, **kwargs):
         with transaction.atomic(durable=True):
             try:
-                invoice = self.order.invoices.select_for_update(of=OF_SELF).get(pk=kwargs.get("id"))
+                invoice = self.order.invoices.select_for_update(**LOCK_SELF_NO_KEY).get(pk=kwargs.get("id"))
             except Invoice.DoesNotExist:
                 messages.error(self.request, _('Unknown invoice.'))
                 return redirect(self.get_order_url())
@@ -1757,7 +1755,7 @@ class OrderInvoiceReissue(OrderView):
 
     def post(self, *args, **kwargs):
         with transaction.atomic():
-            order = Order.objects.select_for_update(of=OF_SELF).get(pk=self.order.pk)
+            order = Order.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=self.order.pk)
             try:
                 inv = order.invoices.get(pk=kwargs.get('id'))
             except Invoice.DoesNotExist:

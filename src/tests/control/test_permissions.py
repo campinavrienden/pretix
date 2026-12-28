@@ -349,8 +349,8 @@ event_permission_urls = [
     (None, "questions/", 200, HTTP_GET),
     (None, "questions/2/", 404, HTTP_GET),
     ("event.items:write", "questions/2/delete", 404, HTTP_GET),
-    ("event.items:write", "questions/reorder", 400, HTTP_POST),
     ("event.items:write", "questions/add", 200, HTTP_GET),
+    (None, "questionnaires/", 200, HTTP_GET),
     (None, "quotas/", 200, HTTP_GET),
     ("event.items:write", "quotas/2/change", 404, HTTP_GET),
     ("event.items:write", "quotas/2/delete", 404, HTTP_GET),
@@ -593,8 +593,8 @@ organizer_permission_urls = [
     ("event.orders:write", "organizer/dummy/banktransfer/import/", 200),
     ("event.orders:write", "organizer/dummy/banktransfer/job/1/", 404),
     ("event.orders:write", "organizer/dummy/banktransfer/action/", 200),
-    ("event.orders:write", "organizer/dummy/banktransfer/refunds/", 200),
-    ("event.orders:write", "organizer/dummy/banktransfer/export/1/", 404),
+    # ("event.orders:write", "organizer/dummy/banktransfer/refunds/", 200), special case, tested in plugin tests
+    # ("event.orders:write", "organizer/dummy/banktransfer/export/1/", 404), special case, tested in plugin tests
     ("event.orders:write", "organizer/dummy/banktransfer/sepa-export/1/", 404),
 ]
 

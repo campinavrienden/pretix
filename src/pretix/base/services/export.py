@@ -51,7 +51,7 @@ from pretix.base.signals import (
     periodic_task, register_data_exporters, register_multievent_data_exporters,
 )
 from pretix.celery_app import app
-from pretix.helpers import OF_SELF, repeatable_reads_transaction
+from pretix.helpers import LOCK_SELF_NO_KEY, repeatable_reads_transaction
 from pretix.helpers.urls import mainreverse_absolute
 
 logger = logging.getLogger(__name__)
@@ -296,7 +296,7 @@ def init_organizer_exporters(
                 # the export at all.
                 # This is different from _event_list_cache[permission_name].exists() for the case of an organizer with
                 # zero events in total, or a team with zero events. In these cases, we still want people to be able
-                # to see waht exports they'll get once they have events.
+                # to see what exports they'll get once they have events.
                 if user:
                     if _team_cache is None:
                         _team_cache = list(user.teams.filter(organizer=organizer))
@@ -506,7 +506,7 @@ def run_scheduled_exports(sender, **kwargs):
     qs = ScheduledEventExport.objects.filter(
         schedule_next_run__lt=now(),
         error_counter__lt=5,
-    ).select_for_update(skip_locked=connection.features.has_select_for_update_skip_locked, of=OF_SELF).select_related('event')
+    ).select_for_update(skip_locked=connection.features.has_select_for_update_skip_locked, **LOCK_SELF_NO_KEY).select_related('event')
     for s in qs:
         scheduled_event_export.apply_async(kwargs={
             'event': s.event_id,
@@ -517,7 +517,7 @@ def run_scheduled_exports(sender, **kwargs):
     qs = ScheduledOrganizerExport.objects.filter(
         schedule_next_run__lt=now(),
         error_counter__lt=5,
-    ).select_for_update(skip_locked=connection.features.has_select_for_update_skip_locked, of=OF_SELF).select_related('organizer')
+    ).select_for_update(skip_locked=connection.features.has_select_for_update_skip_locked, **LOCK_SELF_NO_KEY).select_related('organizer')
     for s in qs:
         scheduled_organizer_export.apply_async(kwargs={
             'organizer': s.organizer_id,

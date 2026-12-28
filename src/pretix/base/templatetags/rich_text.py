@@ -83,7 +83,7 @@ ALLOWED_TAGS_SNIPPET = {
     'span',
     'strike',
     's',
-    # Update doc/user/markdown.rst if you change this!
+    # Update doc/user/markdown.rst and src/pretix/static/pretixbase/js/rich_text.ts if you change this!
 }
 ALLOWED_TAGS = ALLOWED_TAGS_SNIPPET | {
     'blockquote',
@@ -106,7 +106,7 @@ ALLOWED_TAGS = ALLOWED_TAGS_SNIPPET | {
     'h5',
     'h6',
     'pre',
-    # Update doc/user/markdown.rst if you change this!
+    # Update doc/user/markdown.rst and src/pretix/static/pretixbase/js/rich_text.ts if you change this!
 }
 
 ALLOWED_ATTRIBUTES = {
@@ -119,7 +119,7 @@ ALLOWED_ATTRIBUTES = {
     'p': ['class'],
     'span': ['class', 'title'],
     'ol': ['start'],
-    # Update doc/user/markdown.rst if you change this!
+    # Update doc/user/markdown.rst and src/pretix/static/pretixbase/js/rich_text.ts if you change this!
 }
 
 ALLOWED_PROTOCOLS = {'http', 'https', 'mailto', 'tel'}
@@ -357,7 +357,7 @@ def _get_email_markdown(allowed_tags=None, allowed_attributes=ALLOWED_ATTRIBUTES
         def context_callback(attrs, new=False):
             if (None, "href") in attrs and "{" in attrs[None, "href"]:
                 # Do not use MODE_RICH_TO_HTML to avoid recursive linkification.
-                # We want to esacpe the end result, however, we need to unescape the input to prevent & being turned
+                # We want to escape the end result, however, we need to unescape the input to prevent & being turned
                 # to &amp;amp; because the input is already escaped by the markdown parser.
                 attrs[None, "href"] = escape(format_map(
                     html.unescape(attrs[None, "href"]),

@@ -51,13 +51,13 @@ from i18nfield.strings import LazyI18nString
 from pretix.base.datasync.datasync import datasync_providers
 from pretix.base.logentrytypes import (
     DiscountLogEntryType, EventLogEntryType, ItemCategoryLogEntryType,
-    ItemLogEntryType, LogEntryType, OrderLogEntryType, QuestionLogEntryType,
-    QuotaLogEntryType, TaxRuleLogEntryType, VoucherLogEntryType,
-    WaitingListEntryLogEntryType, log_entry_types,
+    ItemLogEntryType, LogEntryType, OrderLogEntryType, OrganizerLogEntryType,
+    QuestionLogEntryType, QuotaLogEntryType, TaxRuleLogEntryType,
+    VoucherLogEntryType, WaitingListEntryLogEntryType, log_entry_types,
 )
 from pretix.base.models import (
-    Checkin, CheckinList, Event, ItemVariation, LogEntry, OrderPosition,
-    TaxRule,
+    Checkin, CheckinList, Event, GiftCard, ItemVariation, LogEntry,
+    OrderPosition, TaxRule,
 )
 from pretix.base.models.orders import PrintLog
 from pretix.base.signals import (
@@ -816,11 +816,6 @@ class CoreUserImpersonatedLogEntryType(UserImpersonatedLogEntryType):
     'pretix.device.initialized': _('The device has been initialized.'),
     'pretix.device.keyroll': _('The access token of the device has been regenerated.'),
     'pretix.device.updated': _('The device has notified the server of an hardware or software update.'),
-    'pretix.giftcards.created': _('The gift card has been created.'),
-    'pretix.giftcards.modified': _('The gift card has been changed.'),
-    'pretix.giftcards.transaction.manual': _('A manual transaction has been performed.'),
-    'pretix.giftcards.transaction.payment': _('A payment has been performed.'),
-    'pretix.giftcards.transaction.refund': _('A refund has been performed. '),
     'pretix.team.token.created': _('The token "{name}" has been created.'),
     'pretix.team.token.deleted': _('The token "{name}" has been revoked.'),
     'pretix.event.checkin.reset': _('The check-in and print log state has been reset.')
@@ -849,6 +844,25 @@ class OrganizerPluginStateLogEntryType(LogEntryType):
 
 
 @log_entry_types.new_from_dict({
+    'pretix.giftcards.created': _('The gift card has been created.'),
+    'pretix.giftcards.modified': _('The gift card has been changed.'),
+    'pretix.giftcards.transaction.manual': _('A manual transaction has been performed.'),
+    'pretix.giftcards.transaction.payment': _('A payment has been performed.'),
+    'pretix.giftcards.transaction.refund': _('A refund has been performed. '),
+})
+class CoreGiftcardLogEntryType(OrganizerLogEntryType):
+    object_link_wrapper = _('Gift card {val}')
+    object_link_viewname = 'control:organizer.giftcard'
+    object_link_argname = 'giftcard'
+    content_type = GiftCard
+
+    def object_link_display_name(self, giftcard):
+        if len(giftcard.secret) > 4:
+            return giftcard.secret[:4] + "…"
+        return giftcard.secret
+
+
+@log_entry_types.new_from_dict({
     'pretix.event.item_meta_property.added': _('A meta property has been added to this event.'),
     'pretix.event.item_meta_property.deleted': _('A meta property has been removed from this event.'),
     'pretix.event.item_meta_property.changed': _('A meta property has been changed on this event.'),
@@ -863,9 +877,12 @@ class OrganizerPluginStateLogEntryType(LogEntryType):
     'pretix.event.added': _('The event has been created.'),
     'pretix.event.changed': _('The event details have been changed.'),
     'pretix.event.footerlinks.changed': _('The footer links have been changed.'),
-    'pretix.event.question.option.added': _('An answer option has been added to the question.'),
-    'pretix.event.question.option.deleted': _('An answer option has been removed from the question.'),
+    'pretix.event.question.option.added': _('An answer option has been added to the data field.'),
+    'pretix.event.question.option.deleted': _('An answer option has been removed from the data field.'),
     'pretix.event.question.option.changed': _('An answer option has been changed.'),
+    'pretix.event.questionnaire.added': _('A questionnaire has been created.'),
+    'pretix.event.questionnaire.deleted': _('A questionnaire has been deleted.'),
+    'pretix.event.questionnaire.changed': _('A questionnaire has been changed.'),
     'pretix.event.permissions.added': _('A user has been added to the event team.'),
     'pretix.event.permissions.invited': _('A user has been invited to the event team.'),
     'pretix.event.permissions.changed': _('A user\'s permissions have been changed.'),
@@ -980,10 +997,10 @@ class CoreQuotaLogEntryType(QuotaLogEntryType):
 
 
 @log_entry_types.new_from_dict({
-    'pretix.event.question.added': _('The question has been added.'),
-    'pretix.event.question.deleted': _('The question has been deleted.'),
-    'pretix.event.question.changed': _('The question has been changed.'),
-    'pretix.event.question.reordered': _('The question has been reordered.'),
+    'pretix.event.question.added': _('The data field has been added.'),
+    'pretix.event.question.deleted': _('The data field has been deleted.'),
+    'pretix.event.question.changed': _('The data field has been changed.'),
+    'pretix.event.question.reordered': _('The data field has been reordered.'),
 })
 class CoreQuestionLogEntryType(QuestionLogEntryType):
     pass

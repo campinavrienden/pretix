@@ -73,7 +73,7 @@ from pretix.base.payment import (
 from pretix.base.plugins import get_all_plugins
 from pretix.base.settings import SettingsSandbox
 from pretix.base.views.redirect import safelink
-from pretix.helpers import OF_SELF
+from pretix.helpers import LOCK_SELF_NO_KEY
 from pretix.helpers.countries import CachedCountries
 from pretix.helpers.http import get_client_ip
 from pretix.helpers.urls import mainreverse_absolute
@@ -98,7 +98,7 @@ logger = logging.getLogger('pretix.plugins.stripe')
 # pretix Staff: Do not forget to enable/"On by default" newly added payment methods in
 # Stripe's managed payment methods configuration for the Stripe/pretix.eu connect platform.
 #
-# The categorization and order of payment methods is based on the list of the managed payment method configration
+# The categorization and order of payment methods is based on the list of the managed payment method configuration
 # in the Stripe Dashboard.
 
 # Cards
@@ -762,7 +762,7 @@ class StripeMethod(BasePaymentProvider):
         self._init_api()
 
         payment_info = refund.payment.info_data
-        OrderPayment.objects.select_for_update(of=OF_SELF).get(pk=refund.payment.pk)
+        OrderPayment.objects.select_for_update(**LOCK_SELF_NO_KEY).get(pk=refund.payment.pk)
 
         if not payment_info:
             raise PaymentException(_('No payment information found.'))
@@ -1150,7 +1150,7 @@ class StripeCC(StripeMethod):
     @property
     def walletqueries(self):
         # ToDo: Check against Stripe API, if ApplePay and GooglePay are even activated/available
-        # This is probably only really feasable once the Payment Methods Configuration API is out of beta
+        # This is probably only really feasible once the Payment Methods Configuration API is out of beta
         # https://stripe.com/docs/connect/payment-method-configurations
         if self.settings.get("walletdetection", True, as_type=bool):
             return [WalletQueries.APPLEPAY, WalletQueries.GOOGLEPAY]
